@@ -1,0 +1,2271 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Virtual Piano Studio</title>
+<meta name="description" content="Estúdio de piano virtual com 88 teclas, SoundFonts, player de áudio e visualizador 3D em tempo real." />
+
+<!-- Fonts: Anta (display/brand), Tektur (labels/controls), Quantico (data/numbers) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anta&family=Tektur:wght@400..900&family=Quantico:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet">
+
+<style>
+/* =====================================================================
+   VIRTUAL PIANO STUDIO — styles.css
+   Aesthetic: "neon laboratory / synth instrument"
+   Display: Anta · Labels/Controls: Tektur · Data/Numbers: Quantico
+   ===================================================================== */
+
+/* ---------- Design tokens ---------- */
+:root{
+  --s: #22e6ff;              /* signature neon (JS-overridable) */
+  --s-soft: #22e6ff55;
+  --s-glow: #22e6ffaa;
+
+  /* visualizer field — stays dark in BOTH themes so neon reads correctly */
+  --viz-bg: #04060a;
+  --viz-vignette: #04060a;
+
+  /* dark theme */
+  --bg: #04060a;
+  --bg-2: #070b12;
+  --panel: rgba(13,18,28,.62);
+  --panel-line: rgba(120,160,200,.14);
+  --panel-line-2: rgba(120,160,200,.08);
+  --ink: #e8f1ff;
+  --ink-dim: #8aa0bd;
+  --ink-faint: #56688a;
+  --key-white: #f3f7ff;
+  --key-white-2: #c6d2e6;
+  --key-black: #0b1018;
+  --key-black-2: #1a2231;
+  --radius: 16px;
+  --radius-sm: 10px;
+  --shadow: 0 24px 60px -28px rgba(0,0,0,.8);
+  --font-display: 'Anta', system-ui, sans-serif;
+  --font-ui: 'Tektur', system-ui, sans-serif;
+  --font-data: 'Quantico', system-ui, monospace;
+}
+
+[data-theme="light"]{
+  --bg: #ffffff;
+  --bg-2: #f1f4f9;
+  --panel: #ffffff;            /* pure white, fully opaque so the dark viz field never bleeds */
+  --panel-line: rgba(20,40,70,.14);
+  --panel-line-2: rgba(20,40,70,.07);
+  --ink: #0d1722;
+  --ink-dim: #46586e;
+  --ink-faint: #7e8ea3;
+  --key-white: #ffffff;
+  --key-white-2: #e3e9f2;
+  --key-black: #1a2230;
+  --key-black-2: #2b3648;
+  --shadow: 0 24px 60px -30px rgba(40,70,120,.4);
+}
+/* In light theme, drop the glass blur so panels read as solid white panels. */
+[data-theme="light"] .panel,
+[data-theme="light"] .transport,
+[data-theme="light"] .topbar,
+[data-theme="light"] .piano-shell,
+[data-theme="light"] .drawer{
+  backdrop-filter: none;
+}
+/* The floating readout bar stays on the dark stage, so give it a dark glass in light theme. */
+[data-theme="light"] .topbar{ background: var(--bg); }
+[data-theme="light"] .stage-head{
+  background: rgba(8,12,20,.62); border-color: rgba(120,160,200,.2);
+}
+[data-theme="light"] .stage-head .meta-item b{ color:#eaf2ff; }
+[data-theme="light"] .stage-idle{
+  background: rgba(8,12,20,.5); color:#cdd9ec;
+}
+
+*{ box-sizing: border-box; }
+html,body{ height:100%; }
+body{
+  margin:0;
+  font-family: var(--font-ui);
+  color: var(--ink);
+  background: var(--bg);
+  overflow:hidden;                 /* desktop app feel */
+  -webkit-font-smoothing: antialiased;
+  display:grid;
+  grid-template-rows: auto 1fr auto;
+  position:relative;
+}
+@media (max-width: 900px){ body{ overflow:auto; } }
+
+button{ font-family: var(--font-ui); cursor:pointer; color:inherit; }
+kbd{
+  font-family: var(--font-data); font-size:.72em;
+  background: var(--panel-line); border:1px solid var(--panel-line);
+  padding:.06em .4em; border-radius:5px;
+}
+
+/* ---------- Visualizer canvas (full-bleed backdrop) ---------- */
+/* A dedicated dark field sits behind the canvas in BOTH themes so additive
+   neon particles keep the same color (additive blending washes out on light). */
+#viz-canvas{
+  position:fixed; inset:0; width:100%; height:100%;
+  z-index:0; display:block; background: var(--viz-bg);
+}
+#viz-overlay{
+  position:fixed; inset:0; z-index:1; pointer-events:none;
+  background:
+    radial-gradient(120% 90% at 50% -10%, transparent 42%, var(--viz-vignette) 94%),
+    linear-gradient(180deg, transparent 58%, var(--viz-vignette) 100%);
+  transition: background .4s;
+}
+
+/* keep UI above canvas */
+.topbar,.layout,.piano-shell,.drawer,.drawer-scrim,.toast{ position:relative; z-index:3; }
+
+/* ---------- Top bar ---------- */
+.topbar{
+  display:flex; align-items:center; justify-content:space-between;
+  padding:14px 22px; gap:16px;
+  border-bottom:1px solid var(--panel-line);
+  background: linear-gradient(180deg, var(--bg) 10%, transparent);
+  backdrop-filter: blur(6px);
+}
+.brand{ display:flex; align-items:center; gap:14px; }
+.brand-mark{ display:flex; align-items:flex-end; gap:3px; height:30px; }
+.brand-mark .bar{
+  width:4px; border-radius:2px; background: var(--s);
+  box-shadow: 0 0 10px var(--s-glow);
+  animation: eq 1.1s ease-in-out infinite;
+}
+.brand-mark .bar:nth-child(1){ height:40%; animation-delay:0s; }
+.brand-mark .bar:nth-child(2){ height:75%; animation-delay:.15s; }
+.brand-mark .bar:nth-child(3){ height:100%; animation-delay:.3s; }
+.brand-mark .bar:nth-child(4){ height:65%; animation-delay:.45s; }
+.brand-mark .bar:nth-child(5){ height:45%; animation-delay:.6s; }
+@keyframes eq{ 0%,100%{ transform:scaleY(.5);} 50%{ transform:scaleY(1);} }
+
+.brand-text h1{
+  font-family: var(--font-display); font-size:19px; letter-spacing:.06em;
+  margin:0; line-height:1; display:flex; gap:7px; align-items:baseline;
+}
+.brand-text h1 span{ color: var(--s); text-shadow:0 0 14px var(--s-soft); }
+.brand-sub{
+  font-family: var(--font-data); font-size:9.5px; letter-spacing:.28em;
+  color: var(--ink-faint); margin:5px 0 0;
+}
+
+.topbar-actions{ display:flex; align-items:center; gap:10px; }
+.status-pill{
+  display:flex; align-items:center; gap:8px;
+  font-family: var(--font-data); font-size:10px; letter-spacing:.16em;
+  color: var(--ink-dim); padding:7px 12px;
+  border:1px solid var(--panel-line); border-radius:999px;
+  background: var(--panel);
+}
+.status-pill .dot{ width:7px; height:7px; border-radius:50%; background: var(--ink-faint); transition:.3s; }
+.status-pill.live .dot{ background: var(--s); box-shadow:0 0 10px var(--s-glow); animation: pulse 1s infinite; }
+.status-pill.live{ color: var(--ink); }
+@keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:.4;} }
+
+.icon-btn{
+  width:40px; height:40px; display:grid; place-items:center;
+  border:1px solid var(--panel-line); border-radius:12px;
+  background: var(--panel); color: var(--ink-dim); transition:.2s;
+}
+.icon-btn:hover{ color: var(--s); border-color: var(--s-soft); box-shadow:0 0 18px -6px var(--s-glow); }
+.ico-sun{ display:none; }
+[data-theme="light"] .ico-moon{ display:none; }
+[data-theme="light"] .ico-sun{ display:block; }
+
+/* ---------- Layout ---------- */
+.layout{
+  display:grid;
+  grid-template-columns: 290px 1fr 270px;
+  gap:16px; padding:16px 22px;
+  min-height:0;          /* allow the middle grid row to shrink */
+  overflow:hidden;       /* clip so panels never spill onto the piano bar */
+}
+@media (max-width:1180px){ .layout{ grid-template-columns: 260px 1fr; } .panel--right{ display:none; } }
+@media (max-width:900px){ .layout{ grid-template-columns:1fr; padding:14px; overflow:visible; } }
+
+.panel{
+  background: var(--panel);
+  border:1px solid var(--panel-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(14px) saturate(1.2);
+  padding:18px; display:flex; flex-direction:column; gap:16px;
+  min-height:0;
+  overflow-y:auto;       /* each panel scrolls internally instead of overflowing */
+  overflow-x:hidden;
+  scrollbar-width:thin; scrollbar-color: var(--s-soft) transparent;
+}
+.panel::-webkit-scrollbar{ width:7px; }
+.panel::-webkit-scrollbar-thumb{ background: var(--s-soft); border-radius:6px; }
+.panel::-webkit-scrollbar-track{ background:transparent; }
+.panel--center{ padding:0; background:transparent; border:none; box-shadow:none; backdrop-filter:none; gap:14px; overflow:visible; }
+
+.panel-head .eyebrow,.eyebrow{
+  font-family: var(--font-data); font-size:9.5px; letter-spacing:.24em;
+  color: var(--s); display:block; margin-bottom:6px;
+}
+.panel-head h2{ font-family: var(--font-display); font-size:17px; margin:0; letter-spacing:.03em; }
+
+/* ---------- Blocks / dropzones ---------- */
+.block{ display:flex; flex-direction:column; gap:9px; }
+.block-label{ display:flex; justify-content:space-between; align-items:baseline;
+  font-family: var(--font-ui); font-size:11px; letter-spacing:.12em; font-weight:600; color: var(--ink-dim); }
+.block-label .hint{ font-family: var(--font-data); font-size:10px; color: var(--ink-faint);
+  max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.dropzone{
+  display:flex; flex-direction:column; align-items:center; gap:6px;
+  padding:20px 14px; text-align:center;
+  border:1.5px dashed var(--panel-line); border-radius: var(--radius-sm);
+  color: var(--ink-dim); background: linear-gradient(180deg, transparent, var(--panel-line-2));
+  transition:.2s; cursor:pointer;
+}
+.dropzone svg{ color: var(--s); opacity:.85; }
+.dropzone:hover,.dropzone:focus-visible,.dropzone.drag{
+  border-color: var(--s-soft); color: var(--ink);
+  box-shadow: inset 0 0 30px -18px var(--s-glow), 0 0 24px -14px var(--s-glow);
+  outline:none;
+}
+.dz-title{ font-weight:700; font-size:13px; letter-spacing:.02em; }
+.dz-sub{ font-family: var(--font-data); font-size:9.5px; letter-spacing:.08em; color: var(--ink-faint); }
+
+.sf-row{ display:flex; flex-direction:column; gap:6px; }
+.mini-label{ font-family: var(--font-data); font-size:9px; letter-spacing:.2em; color: var(--ink-faint); }
+.select{
+  width:100%; padding:9px 11px; border-radius:9px;
+  background: var(--bg-2); color: var(--ink);
+  border:1px solid var(--panel-line); font-family: var(--font-data); font-size:12px;
+}
+.ghost-btn{
+  background:transparent; border:1px solid var(--panel-line); color: var(--ink-dim);
+  padding:8px; border-radius:9px; font-size:11px; letter-spacing:.06em; transition:.2s;
+}
+.ghost-btn:hover:not(:disabled){ color: var(--s); border-color: var(--s-soft); }
+.ghost-btn:disabled{
+  opacity:.4; cursor:not-allowed; color: var(--ink-faint);
+  border-color: var(--panel-line-2); background: var(--panel-line-2);
+}
+/* [hidden] must win over component display rules like .sf-row{display:flex} */
+[hidden]{ display:none !important; }
+
+/* ---------- Center stage / visualizer frame (transparent so particles show through) ---------- */
+.stage{
+  flex:1; min-height:0; display:flex; flex-direction:column; gap:10px;
+  background:transparent; border:none; box-shadow:none; backdrop-filter:none;
+  padding:0; position:relative; overflow:visible;
+  pointer-events:none;          /* let mouse/particles pass through the empty area */
+}
+.stage::after{ /* corner ticks only — subtle frame around the live view */
+  content:""; position:absolute; inset:0; border-radius:14px; pointer-events:none;
+  background:
+    linear-gradient(var(--s-soft),var(--s-soft)) 0 0/16px 1px no-repeat,
+    linear-gradient(var(--s-soft),var(--s-soft)) 0 0/1px 16px no-repeat,
+    linear-gradient(var(--s-soft),var(--s-soft)) 100% 0/16px 1px no-repeat,
+    linear-gradient(var(--s-soft),var(--s-soft)) 100% 0/1px 16px no-repeat,
+    linear-gradient(var(--s-soft),var(--s-soft)) 0 100%/16px 1px no-repeat,
+    linear-gradient(var(--s-soft),var(--s-soft)) 0 100%/1px 16px no-repeat,
+    linear-gradient(var(--s-soft),var(--s-soft)) 100% 100%/16px 1px no-repeat,
+    linear-gradient(var(--s-soft),var(--s-soft)) 100% 100%/1px 16px no-repeat;
+  opacity:.45;
+}
+/* floating readout bar — compact, glassy strip that doesn't block the view */
+.stage-head{
+  display:flex; justify-content:space-between; align-items:center; gap:12px;
+  padding:9px 14px; pointer-events:auto;
+  background: color-mix(in srgb, var(--bg-2) 62%, transparent);
+  border:1px solid var(--panel-line); border-radius:12px;
+  backdrop-filter: blur(8px);
+}
+.stage-head .eyebrow{ margin-bottom:0; }
+.stage-meta{ display:flex; gap:18px; align-items:center; }
+.meta-item{ display:flex; align-items:baseline; gap:6px; }
+.meta-item label{ font-family:var(--font-data); font-size:8.5px; letter-spacing:.2em; color:var(--ink-faint); }
+.meta-item b{ font-family:var(--font-data); font-size:13px; color:var(--ink); }
+.stage-glass{ flex:1; display:grid; place-items:center; min-height:120px; pointer-events:none; }
+.stage-idle{
+  text-align:center; font-family: var(--font-ui); color: var(--ink-dim);
+  font-size:15px; letter-spacing:.04em; line-height:1.7; pointer-events:none;
+  padding:14px 22px; border-radius:14px;
+  background: color-mix(in srgb, var(--bg-2) 40%, transparent); backdrop-filter: blur(4px);
+}
+.stage-idle span{ font-family: var(--font-data); font-size:11px; color: var(--ink-faint); letter-spacing:.1em; }
+.stage.playing .stage-idle{ display:none; }
+
+/* ---------- Transport / player ---------- */
+.transport{
+  background: var(--panel); border:1px solid var(--panel-line);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+  backdrop-filter: blur(10px); padding:14px 18px;
+  display:flex; flex-direction:column; gap:12px;
+}
+.transport-info{ display:flex; justify-content:space-between; align-items:baseline; }
+.track-title{ font-family: var(--font-ui); font-weight:600; font-size:13px; letter-spacing:.02em;
+  max-width:60%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color: var(--ink); }
+.track-time{ font-family: var(--font-data); font-size:12px; color: var(--ink-dim); }
+.track-time b{ color: var(--s); }
+
+.progress{
+  height:8px; border-radius:6px; background: var(--bg-2);
+  position:relative; cursor:pointer; border:1px solid var(--panel-line-2);
+}
+.progress-buf{ position:absolute; inset:0; width:0; background: var(--panel-line); border-radius:6px; }
+.progress-fill{ position:absolute; inset:0; width:0; border-radius:6px;
+  background: linear-gradient(90deg, var(--s), #ffffff80); box-shadow:0 0 14px -2px var(--s-glow); }
+.progress-knob{ position:absolute; top:50%; left:0; width:14px; height:14px; border-radius:50%;
+  transform:translate(-50%,-50%); background:#fff; box-shadow:0 0 10px var(--s-glow); opacity:0; transition:opacity .2s; }
+.progress:hover .progress-knob,.progress:focus-visible .progress-knob{ opacity:1; }
+
+.transport-controls{ display:flex; align-items:center; gap:12px; }
+.t-btn{
+  width:42px; height:42px; border-radius:12px; display:grid; place-items:center;
+  background: var(--bg-2); border:1px solid var(--panel-line); color: var(--ink-dim); transition:.2s;
+}
+.t-btn:hover{ color: var(--s); border-color: var(--s-soft); box-shadow:0 0 18px -8px var(--s-glow); }
+.t-btn--play{ width:52px; height:52px; color: var(--bg);
+  background: var(--s); border-color: transparent; box-shadow:0 0 26px -6px var(--s-glow); }
+.t-btn--play:hover{ filter:brightness(1.12); color: var(--bg); }
+.ico-pause{ display:none; }
+.transport.playing .ico-play{ display:none; }
+.transport.playing .ico-pause{ display:block; }
+.t-btn.is-active{ color: var(--s); border-color: var(--s); box-shadow:0 0 16px -6px var(--s-glow); }
+
+.vol-wrap{ display:flex; align-items:center; gap:8px; margin-left:auto; color: var(--ink-dim); }
+.vol-wrap svg{ flex:none; }
+
+/* ---------- Range inputs ---------- */
+.range{ -webkit-appearance:none; appearance:none; width:100%; height:4px; border-radius:4px;
+  background: var(--bg-2); outline:none; border:1px solid var(--panel-line-2); }
+.range::-webkit-slider-thumb{ -webkit-appearance:none; width:15px; height:15px; border-radius:50%;
+  background: var(--s); box-shadow:0 0 10px var(--s-glow); cursor:pointer; border:2px solid var(--bg); }
+.range::-moz-range-thumb{ width:15px; height:15px; border-radius:50%; border:2px solid var(--bg);
+  background: var(--s); box-shadow:0 0 10px var(--s-glow); cursor:pointer; }
+.vol-wrap .range{ width:110px; }
+
+/* ---------- Right quick controls ---------- */
+.quick{ display:flex; flex-direction:column; gap:16px; }
+.quick-row{ display:flex; flex-direction:column; gap:8px; }
+.quick-row label{ font-family: var(--font-ui); font-size:11px; letter-spacing:.1em; font-weight:600;
+  color: var(--ink-dim); display:flex; justify-content:space-between; }
+.quick-row label b{ font-family: var(--font-data); color: var(--s); font-weight:400; }
+
+.seg{ display:flex; background: var(--bg-2); border:1px solid var(--panel-line); border-radius:10px; padding:3px; gap:3px; }
+.seg button{ flex:1; padding:7px 4px; border:none; background:transparent; border-radius:7px;
+  font-family: var(--font-ui); font-size:11px; letter-spacing:.04em; color: var(--ink-dim); transition:.2s; }
+.seg button.is-active{ background: var(--s); color: var(--bg); box-shadow:0 0 16px -6px var(--s-glow); font-weight:600; }
+
+.swatches{ display:flex; gap:9px; flex-wrap:wrap; }
+.swatches button{ width:26px; height:26px; border-radius:8px; border:2px solid transparent;
+  background: var(--s); transition:.2s; }
+.swatches button.is-active{ border-color: var(--ink); transform:scale(1.12); }
+
+.kbd-hints{ margin-top:auto; padding-top:14px; border-top:1px solid var(--panel-line-2); }
+.kbd-hints p{ font-family: var(--font-ui); font-size:11px; line-height:1.8; color: var(--ink-dim); margin:8px 0 0; }
+
+/* ---------- Piano ---------- */
+.piano-shell{
+  border-top:1px solid var(--panel-line);
+  background: var(--bg);
+  padding:12px 22px 18px;
+  position:relative; z-index:4;   /* always above the layout area */
+}
+.piano-bar{ display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:10px; flex-wrap:wrap; }
+.piano-tools{ display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
+.octave-ctl{ display:flex; align-items:center; gap:8px; }
+.octave-ctl label{ font-family: var(--font-data); font-size:9px; letter-spacing:.16em; color: var(--ink-faint); }
+.oct-btn{ width:28px; height:28px; border-radius:8px; background: var(--bg-2);
+  border:1px solid var(--panel-line); color: var(--ink-dim); font-size:16px; line-height:1; transition:.2s; }
+.oct-btn:hover{ color: var(--s); border-color: var(--s-soft); }
+.octave-ctl b{ font-family: var(--font-data); color: var(--s); font-size:13px; min-width:30px; text-align:center; }
+
+.check{ display:flex; align-items:center; gap:7px; font-family: var(--font-ui);
+  font-size:11px; color: var(--ink-dim); letter-spacing:.04em; cursor:pointer; }
+.check input{ accent-color: var(--s); width:15px; height:15px; }
+.vol-wrap--piano{ margin-left:0; }
+.vol-wrap--piano label{ font-family:var(--font-data); font-size:9px; letter-spacing:.16em; color:var(--ink-faint); }
+
+.piano-scroll{ overflow-x:auto; overflow-y:hidden; padding-bottom:6px;
+  scrollbar-color: var(--s-soft) transparent; scrollbar-width:thin; }
+.piano-scroll::-webkit-scrollbar{ height:8px; }
+.piano-scroll::-webkit-scrollbar-thumb{ background: var(--s-soft); border-radius:6px; }
+.piano-scroll::-webkit-scrollbar-track{ background: transparent; }
+
+.piano{ position:relative; display:flex; height:180px; min-width:1100px;
+  padding:0 2px; user-select:none; touch-action:none; }
+@media (max-width:900px){ .piano{ height:150px; } }
+
+.key{ position:relative; cursor:pointer; }
+.key.white{
+  flex:1; background: linear-gradient(180deg, var(--key-white), var(--key-white-2));
+  border:1px solid rgba(0,0,0,.28); border-top:none;
+  border-radius:0 0 7px 7px; margin:0 -.5px;
+  box-shadow: inset 0 -10px 14px -10px rgba(0,0,0,.35);
+  transition: background .04s, box-shadow .08s; z-index:1;
+}
+.key.black{
+  position:absolute; top:0; width:2.1%; height:62%;
+  background: linear-gradient(180deg, var(--key-black-2), var(--key-black));
+  border-radius:0 0 5px 5px; z-index:2;
+  border:1px solid rgba(0,0,0,.6);
+  box-shadow: 0 6px 8px -3px rgba(0,0,0,.6), inset 0 -4px 6px -3px rgba(255,255,255,.12);
+  transition: background .04s, transform .04s;
+}
+.key.white.active{
+  background: linear-gradient(180deg, var(--s), color-mix(in srgb, var(--s) 50%, #fff));
+  box-shadow: inset 0 0 24px -4px var(--s-glow), 0 0 24px -8px var(--s-glow);
+}
+.key.black.active{
+  background: linear-gradient(180deg, var(--s), color-mix(in srgb, var(--s) 60%, #000));
+  box-shadow: 0 0 22px -4px var(--s-glow); transform: translateY(2px);
+}
+.key .lbl{ position:absolute; bottom:7px; left:0; right:0; text-align:center;
+  font-family: var(--font-data); font-size:8.5px; letter-spacing:.02em;
+  color: var(--ink-faint); pointer-events:none; opacity:0; transition:.2s; }
+.key.black .lbl{ color:#9fb3d0; bottom:5px; }
+.piano.show-labels .key .lbl{ opacity:1; }
+
+/* ---------- Settings drawer ---------- */
+.drawer-scrim{ position:fixed; inset:0; background:rgba(2,4,8,.55); backdrop-filter:blur(2px); z-index:40; }
+.drawer{
+  position:fixed; top:0; right:0; height:100%; width:380px; max-width:90vw; z-index:50;
+  background: var(--bg-2); border-left:1px solid var(--panel-line);
+  transform: translateX(102%); transition: transform .32s cubic-bezier(.3,.9,.3,1);
+  display:flex; flex-direction:column; box-shadow:-30px 0 60px -30px rgba(0,0,0,.7);
+}
+.drawer.open{ transform: translateX(0); }
+.drawer-head{ display:flex; justify-content:space-between; align-items:center;
+  padding:18px 20px; border-bottom:1px solid var(--panel-line); }
+.drawer-head h2{ font-family: var(--font-display); font-size:18px; margin:0; }
+.drawer-body{ padding:18px 20px; overflow-y:auto; display:flex; flex-direction:column; gap:22px; }
+.set-group h3{ font-family: var(--font-ui); font-size:11px; letter-spacing:.18em; text-transform:uppercase;
+  color: var(--s); margin:0 0 12px; font-weight:600; }
+.set-row{ display:flex; flex-direction:column; gap:9px; margin-bottom:14px; }
+.set-row > label{ font-family: var(--font-ui); font-size:12px; color: var(--ink-dim);
+  display:flex; justify-content:space-between; letter-spacing:.03em; }
+.set-row > label b{ font-family: var(--font-data); color: var(--s); font-weight:400; }
+.drawer-foot{ font-family: var(--font-data); font-size:9.5px; letter-spacing:.12em;
+  color: var(--ink-faint); margin-top:6px; text-align:center; }
+
+.switch{ position:relative; width:42px; height:23px; align-self:flex-start; }
+.switch input{ opacity:0; width:0; height:0; }
+.switch span{ position:absolute; inset:0; border-radius:999px; background: var(--bg);
+  border:1px solid var(--panel-line); transition:.2s; cursor:pointer; }
+.switch span::before{ content:""; position:absolute; width:17px; height:17px; border-radius:50%;
+  left:3px; top:2px; background: var(--ink-faint); transition:.2s; }
+.switch input:checked + span{ background: var(--s-soft); border-color: var(--s); }
+.switch input:checked + span::before{ left:21px; background: var(--s); box-shadow:0 0 10px var(--s-glow); }
+
+/* ---------- Toast ---------- */
+.toast{
+  position:fixed; bottom:24px; left:50%; transform:translate(-50%,20px);
+  background: var(--bg-2); border:1px solid var(--s-soft); color: var(--ink);
+  padding:12px 20px; border-radius:12px; font-family: var(--font-ui); font-size:13px;
+  box-shadow:0 0 30px -10px var(--s-glow); opacity:0; pointer-events:none; transition:.3s; z-index:60;
+}
+.toast.show{ opacity:1; transform:translate(-50%,0); }
+
+/* ---------- Focus visibility ---------- */
+:focus-visible{ outline:2px solid var(--s); outline-offset:2px; border-radius:4px; }
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce){
+  *{ animation-duration:.001ms !important; transition-duration:.05ms !important; }
+}
+
+</style>
+</head>
+<body>
+
+<!-- ============ 3D VISUALIZER CANVAS (ambient backdrop) ============ -->
+<canvas id="viz-canvas" aria-hidden="true"></canvas>
+<div id="viz-overlay" aria-hidden="true"></div>
+
+<!-- ============ TOP BAR ============ -->
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
+    </div>
+    <div class="brand-text">
+      <h1>VIRTUAL PIANO<span>STUDIO</span></h1>
+      <p class="brand-sub">88-KEY · SOUNDFONT · 3D AUDIO ENGINE</p>
+    </div>
+  </div>
+
+  <div class="topbar-actions">
+    <div class="status-pill" id="engine-status">
+      <span class="dot"></span><span class="label">AUDIO IDLE</span>
+    </div>
+    <button class="icon-btn" id="theme-toggle" title="Alternar tema" aria-label="Alternar tema claro/escuro">
+      <svg class="ico-moon" viewBox="0 0 24 24" width="20" height="20"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="ico-sun" viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></g></svg>
+    </button>
+    <button class="icon-btn" id="settings-toggle" title="Configurações" aria-label="Abrir configurações">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M19.4 13a7.5 7.5 0 0 0 .1-1 7.5 7.5 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7.3 7.3 0 0 0-1.7-1l-.3-2.5h-4l-.4 2.5a7.3 7.3 0 0 0-1.7 1l-2.3-1-2 3.4L4.6 11a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.3 7.3 0 0 0 1.7 1l.4 2.5h4l.3-2.5a7.3 7.3 0 0 0 1.7-1l2.4 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- ============ MAIN LAYOUT ============ -->
+<main class="layout">
+
+  <!-- LEFT: SoundFont + Audio import -->
+  <section class="panel panel--left">
+    <div class="panel-head">
+      <span class="eyebrow">01 / SOUND SOURCE</span>
+      <h2>Instrumento</h2>
+    </div>
+
+    <!-- SoundFont -->
+    <div class="block">
+      <div class="block-label"><span>SOUNDFONT (.sf2)</span><span class="hint" id="sf-name">Piano padrão</span></div>
+      <label class="dropzone" id="sf-drop" tabindex="0">
+        <input type="file" id="sf-input" accept=".sf2" hidden />
+        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span class="dz-title">Importar SoundFont</span>
+        <span class="dz-sub">Arraste um .sf2 ou clique para selecionar</span>
+      </label>
+      <div class="sf-row" id="sf-preset-row" hidden>
+        <label class="mini-label">PRESET</label>
+        <select id="sf-preset" class="select"></select>
+      </div>
+      <button class="ghost-btn" id="sf-reset" disabled>Voltar ao piano padrão</button>
+    </div>
+
+    <!-- Audio file -->
+    <div class="block">
+      <div class="block-label"><span>ARQUIVO DE ÁUDIO</span><span class="hint" id="audio-name">Nenhum</span></div>
+      <label class="dropzone dropzone--audio" id="audio-drop" tabindex="0">
+        <input type="file" id="audio-input" accept="audio/*,.mp3,.wav,.ogg,.flac,.aac,.m4a,.opus,.webm" hidden />
+        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="16" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        <span class="dz-title">Importar áudio</span>
+        <span class="dz-sub">mp3 · wav · ogg · flac · aac · m4a</span>
+      </label>
+    </div>
+  </section>
+
+  <!-- CENTER: Visualizer stage + transport -->
+  <section class="panel panel--center">
+    <div class="stage" id="stage">
+      <div class="stage-head">
+        <span class="eyebrow">02 / VISUALIZER</span>
+        <div class="stage-meta">
+          <span class="meta-item"><label>FPS</label><b id="fps-read">—</b></span>
+          <span class="meta-item"><label>PEAK</label><b id="peak-read">0.00</b></span>
+          <span class="meta-item"><label>MODE</label><b id="mode-read">PARTICLES</b></span>
+        </div>
+      </div>
+      <div class="stage-glass" id="stage-glass">
+        <p class="stage-idle" id="stage-idle">Toque uma nota ou reproduza um áudio<br><span>o visualizador 3D reage em tempo real</span></p>
+      </div>
+    </div>
+
+    <!-- Audio transport / player -->
+    <div class="transport" id="transport" aria-label="Controles do player">
+      <div class="transport-info">
+        <span class="track-title" id="track-title">Player inativo</span>
+        <span class="track-time"><b id="time-cur">0:00</b> / <span id="time-dur">0:00</span></span>
+      </div>
+      <div class="progress" id="progress" role="slider" aria-label="Progresso" tabindex="0">
+        <div class="progress-buf"></div>
+        <div class="progress-fill" id="progress-fill"></div>
+        <div class="progress-knob" id="progress-knob"></div>
+      </div>
+      <div class="transport-controls">
+        <button class="t-btn" id="btn-stop" title="Parar" aria-label="Parar">
+          <svg viewBox="0 0 24 24" width="20" height="20"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
+        </button>
+        <button class="t-btn t-btn--play" id="btn-play" title="Reproduzir/Pausar" aria-label="Reproduzir ou pausar">
+          <svg class="ico-play" viewBox="0 0 24 24" width="24" height="24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+          <svg class="ico-pause" viewBox="0 0 24 24" width="24" height="24"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
+        </button>
+        <button class="t-btn" id="btn-loop" title="Repetir" aria-label="Ativar repetição">
+          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M17 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 11V9a4 4 0 0 1 4-4h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M7 22l-4-4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 13v2a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <div class="vol-wrap">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 8a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <input type="range" id="player-vol" class="range" min="0" max="100" value="80" aria-label="Volume do player" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RIGHT: quick visual controls -->
+  <aside class="panel panel--right">
+    <div class="panel-head">
+      <span class="eyebrow">03 / VISUAL ENGINE</span>
+      <h2>Atmosfera</h2>
+    </div>
+    <div class="quick">
+      <div class="quick-row">
+        <label>MODO</label>
+        <div class="seg" id="viz-mode-seg">
+          <button data-mode="particles" class="is-active">Partículas</button>
+          <button data-mode="waves">Ondas</button>
+          <button data-mode="rings">Anéis</button>
+        </div>
+      </div>
+      <div class="quick-row">
+        <label>SENSIBILIDADE <b id="sens-val">1.4×</b></label>
+        <input type="range" id="sens-range" class="range" min="40" max="300" value="140" />
+      </div>
+      <div class="quick-row">
+        <label>BRILHO NEON <b id="glow-val">70%</b></label>
+        <input type="range" id="glow-range" class="range" min="0" max="100" value="70" />
+      </div>
+      <div class="quick-row">
+        <label>COR PRIMÁRIA</label>
+        <div class="swatches" id="swatches">
+          <button data-h="190" style="--s:#22e6ff" class="is-active" title="Ciano"></button>
+          <button data-h="300" style="--s:#ff45e0" title="Magenta"></button>
+          <button data-h="140" style="--s:#39ff9e" title="Verde"></button>
+          <button data-h="35"  style="--s:#ffb020" title="Âmbar"></button>
+          <button data-h="265" style="--s:#9d6bff" title="Violeta"></button>
+          <button data-h="55"  style="--s:#ffe53d" title="Amarelo"></button>
+          <button data-h="0"   style="--s:#ff3b3b" title="Vermelho"></button>
+          <button data-h="210" style="--s:#9fb0c4" title="Cinza"></button>
+        </div>
+      </div>
+    </div>
+    <div class="kbd-hints">
+      <span class="eyebrow">ATALHOS</span>
+      <p><kbd>A</kbd>–<kbd>L</kbd> tocam notas · <kbd>Z</kbd>/<kbd>X</kbd> mudam oitava · <kbd>Espaço</kbd> play/pause</p>
+    </div>
+  </aside>
+</main>
+
+<!-- ============ PIANO ============ -->
+<section class="piano-shell">
+  <div class="piano-bar">
+    <span class="eyebrow">04 / KEYBOARD · 88 KEYS · A0–C8</span>
+    <div class="piano-tools">
+      <div class="octave-ctl">
+        <label>OITAVA BASE (teclado físico)</label>
+        <button class="oct-btn" id="oct-down" aria-label="Diminuir oitava">−</button>
+        <b id="oct-read">C4</b>
+        <button class="oct-btn" id="oct-up" aria-label="Aumentar oitava">+</button>
+      </div>
+      <label class="check"><input type="checkbox" id="show-labels" /> <span>Mostrar notas</span></label>
+      <label class="check"><input type="checkbox" id="sustain-toggle" /> <span>Sustain</span></label>
+      <div class="vol-wrap vol-wrap--piano">
+        <label>VOL</label>
+        <input type="range" id="piano-vol" class="range" min="0" max="100" value="75" aria-label="Volume do piano" />
+      </div>
+    </div>
+  </div>
+  <div class="piano-scroll" id="piano-scroll">
+    <div class="piano" id="piano" role="group" aria-label="Teclado de piano de 88 teclas"></div>
+  </div>
+</section>
+
+<!-- ============ SETTINGS DRAWER ============ -->
+<div class="drawer-scrim" id="drawer-scrim" hidden></div>
+<aside class="drawer" id="settings-drawer" aria-hidden="true" aria-label="Configurações">
+  <div class="drawer-head">
+    <h2>Configurações</h2>
+    <button class="icon-btn" id="drawer-close" aria-label="Fechar configurações">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <div class="drawer-body">
+    <div class="set-group">
+      <h3>Aparência</h3>
+      <div class="set-row"><label>Tema</label>
+        <div class="seg" id="set-theme">
+          <button data-theme="dark" class="is-active">Escuro</button>
+          <button data-theme="light">Claro</button>
+        </div>
+      </div>
+    </div>
+    <div class="set-group">
+      <h3>Áudio</h3>
+      <div class="set-row"><label>Volume mestre <b id="master-val">90%</b></label>
+        <input type="range" id="master-vol" class="range" min="0" max="100" value="90" />
+      </div>
+      <div class="set-row"><label>Reverb (cauda)</label>
+        <label class="switch"><input type="checkbox" id="reverb-toggle" checked /><span></span></label>
+      </div>
+    </div>
+    <div class="set-group">
+      <h3>Visualizador</h3>
+      <div class="set-row"><label>Qualidade gráfica</label>
+        <select id="quality-select" class="select">
+          <option value="low">Baixa</option>
+          <option value="medium" selected>Média</option>
+          <option value="high">Alta</option>
+          <option value="ultra">Ultra</option>
+        </select>
+      </div>
+      <div class="set-row"><label>Densidade de partículas <b id="density-val">100%</b></label>
+        <input type="range" id="density-range" class="range" min="20" max="100" value="100" />
+      </div>
+      <div class="set-row"><label>Suavização <b id="smooth-val">0.80</b></label>
+        <input type="range" id="smooth-range" class="range" min="50" max="95" value="80" />
+      </div>
+      <div class="set-row"><label>Rotação automática</label>
+        <label class="switch"><input type="checkbox" id="autorotate-toggle" checked /><span></span></label>
+      </div>
+      <div class="set-row"><label>Bloom / pós-processamento</label>
+        <label class="switch"><input type="checkbox" id="bloom-toggle" checked /><span></span></label>
+      </div>
+    </div>
+    <p class="drawer-foot">Virtual Piano Studio · Web Audio API · Three.js / WebGL</p>
+  </div>
+</aside>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- Three.js (WebGL) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+/* ===== js/utils.js ===== */
+/* =====================================================================
+   utils.js — shared helpers, note math, small UI utilities
+   Exposed globally as window.VPS.utils
+   ===================================================================== */
+(function () {
+  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+  /** MIDI note number -> name like "A4". MIDI 69 = A4. */
+  function midiToName(m) {
+    const name = NOTE_NAMES[m % 12];
+    const octave = Math.floor(m / 12) - 1;
+    return name + octave;
+  }
+
+  /** Is this MIDI note a black key? */
+  function isBlackKey(m) {
+    return [1, 3, 6, 8, 10].includes(m % 12);
+  }
+
+  /** Equal-tempered frequency for a MIDI note (A4 = 440Hz). */
+  function midiToFreq(m) {
+    return 440 * Math.pow(2, (m - 69) / 12);
+  }
+
+  /** Clamp a number. */
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  /** Linear interpolation. */
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  /** Format seconds -> "m:ss". */
+  function fmtTime(s) {
+    if (!isFinite(s) || s < 0) s = 0;
+    const m = Math.floor(s / 60);
+    const sec = Math.floor(s % 60).toString().padStart(2, '0');
+    return `${m}:${sec}`;
+  }
+
+  /** DOM query shortcut. */
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  /** Convert hex color to {r,g,b} 0-1 floats. */
+  function hexToRgb01(hex) {
+    const h = hex.replace('#', '');
+    const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+    return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 };
+  }
+
+  /** Toast notification. */
+  let toastTimer = null;
+  function toast(msg, ms = 2600) {
+    const el = $('#toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  window.VPS = window.VPS || {};
+  window.VPS.utils = {
+    NOTE_NAMES, midiToName, isBlackKey, midiToFreq,
+    clamp, lerp, fmtTime, $, $$, hexToRgb01, toast,
+    // Piano range: A0 (MIDI 21) to C8 (MIDI 108) = 88 keys
+    FIRST_MIDI: 21, LAST_MIDI: 108
+  };
+})();
+
+
+/* ===== js/audio-engine.js ===== */
+/* =====================================================================
+   audio-engine.js — central Web Audio graph
+   Builds: [sources] -> masterGain -> analyser -> destination
+   Provides a high-quality synth fallback voice (used until a .sf2 loads)
+   Exposed as window.VPS.engine
+   ===================================================================== */
+(function () {
+  const { midiToFreq, clamp } = window.VPS.utils;
+
+  class AudioEngine {
+    constructor() {
+      this.ctx = null;
+      this.master = null;        // master gain (final volume)
+      this.analyser = null;      // feeds the visualizer
+      this.reverb = null;        // convolver
+      this.reverbGain = null;    // wet level
+      this.dryGain = null;
+      this.busIn = null;         // everything connects here
+      this.freqData = null;
+      this.timeData = null;
+      this.activeVoices = new Map(); // midi -> voice object (synth fallback)
+      this.reverbEnabled = true;
+      this._started = false;
+    }
+
+    /** Lazily create the AudioContext (must follow a user gesture). */
+    ensure() {
+      if (this.ctx) {
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        return;
+      }
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new Ctx();
+
+      this.busIn = this.ctx.createGain();
+      this.pianoBus = this.ctx.createGain();   // dedicated volume for piano (synth + soundfont)
+      this.dryGain = this.ctx.createGain();
+      this.reverbGain = this.ctx.createGain();
+      this.master = this.ctx.createGain();
+      this.analyser = this.ctx.createAnalyser();
+
+      this.analyser.fftSize = 2048;
+      this.analyser.smoothingTimeConstant = 0.8;
+      this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
+      this.timeData = new Uint8Array(this.analyser.fftSize);
+
+      // Convolution reverb (procedurally generated impulse response)
+      this.reverb = this.ctx.createConvolver();
+      this.reverb.buffer = this._makeImpulse(2.4, 2.2);
+
+      // Routing: pianoBus -> busIn ; busIn -> dry -> master ; busIn -> reverb -> wet -> master
+      this.pianoBus.connect(this.busIn);
+      this.busIn.connect(this.dryGain);
+      this.busIn.connect(this.reverb);
+      this.reverb.connect(this.reverbGain);
+      this.dryGain.connect(this.master);
+      this.reverbGain.connect(this.master);
+
+      this.master.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
+
+      this.pianoBus.gain.value = 0.75;
+      this.dryGain.gain.value = 1.0;
+      this.reverbGain.gain.value = this.reverbEnabled ? 0.28 : 0.0;
+      this.master.gain.value = 0.9;
+      this._started = true;
+    }
+
+    /** Set piano volume (0..1) live — affects synth + soundfont, including held notes. */
+    setPianoVolume(v) {
+      this.ensure();
+      this.pianoBus.gain.setTargetAtTime(clamp(v, 0, 1), this.ctx.currentTime, 0.01);
+    }
+
+    /** Procedural impulse response for the convolver. */
+    _makeImpulse(duration, decay) {
+      const rate = (this.ctx || new (window.AudioContext || window.webkitAudioContext)()).sampleRate;
+      const len = rate * duration;
+      const buf = this.ctx.createBuffer(2, len, rate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = buf.getChannelData(ch);
+        for (let i = 0; i < len; i++) {
+          d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+        }
+      }
+      return buf;
+    }
+
+    setMaster(v) { this.ensure(); this.master.gain.setTargetAtTime(clamp(v, 0, 1), this.ctx.currentTime, 0.01); }
+    setReverb(on) {
+      this.reverbEnabled = on;
+      if (this.reverbGain) this.reverbGain.gain.setTargetAtTime(on ? 0.28 : 0, this.ctx.currentTime, 0.05);
+    }
+    setSmoothing(v) { if (this.analyser) this.analyser.smoothingTimeConstant = clamp(v, 0, 0.98); }
+
+    /** Connect an external node (audio element / soundfont) into the bus. */
+    connectSource(node) { this.ensure(); node.connect(this.busIn); }
+
+    /* ---------- Synth fallback voice (rich piano-ish tone) ---------- */
+    noteOn(midi, velocity = 0.8, gainScale = 1) {
+      this.ensure();
+      if (this.activeVoices.has(midi)) this.noteOff(midi, true);
+      const t = this.ctx.currentTime;
+      const freq = midiToFreq(midi);
+
+      // Two detuned oscillators + a soft sub for body
+      const o1 = this.ctx.createOscillator();
+      const o2 = this.ctx.createOscillator();
+      const sub = this.ctx.createOscillator();
+      o1.type = 'triangle'; o2.type = 'sine'; sub.type = 'sine';
+      o1.frequency.value = freq;
+      o2.frequency.value = freq * 2.001;     // slight detune for shimmer
+      sub.frequency.value = freq * 0.5;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = clamp(freq * 6, 800, 12000);
+      filter.Q.value = 0.6;
+
+      const g = this.ctx.createGain();
+      const peak = 0.0001 + 0.22 * velocity * gainScale;
+      // Piano-like ADSR: fast attack, exponential decay, low sustain
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(peak * 0.35, t + 0.4);
+      g.gain.setTargetAtTime(peak * 0.18, t + 0.4, 1.6);
+
+      const o2g = this.ctx.createGain(); o2g.gain.value = 0.35;
+      const subg = this.ctx.createGain(); subg.gain.value = 0.5;
+
+      o1.connect(filter);
+      o2.connect(o2g).connect(filter);
+      sub.connect(subg).connect(filter);
+      filter.connect(g).connect(this.pianoBus);
+
+      o1.start(t); o2.start(t); sub.start(t);
+      this.activeVoices.set(midi, { o1, o2, sub, g, filter, t });
+    }
+
+    noteOff(midi, immediate = false) {
+      const v = this.activeVoices.get(midi);
+      if (!v) return;
+      const t = this.ctx.currentTime;
+      const rel = immediate ? 0.02 : 0.5;
+      v.g.gain.cancelScheduledValues(t);
+      v.g.gain.setTargetAtTime(0.0001, t, rel / 4);
+      const stopAt = t + rel + 0.05;
+      [v.o1, v.o2, v.sub].forEach(o => { try { o.stop(stopAt); } catch (e) {} });
+      this.activeVoices.delete(midi);
+    }
+
+    allOff() { Array.from(this.activeVoices.keys()).forEach(m => this.noteOff(m, true)); }
+
+    /* ---------- Analyser readouts for the visualizer ---------- */
+    poll() {
+      if (!this.analyser) return null;
+      this.analyser.getByteFrequencyData(this.freqData);
+      this.analyser.getByteTimeDomainData(this.timeData);
+      return { freq: this.freqData, time: this.timeData };
+    }
+  }
+
+  window.VPS = window.VPS || {};
+  window.VPS.engine = new AudioEngine();
+})();
+
+
+/* ===== js/soundfont.js ===== */
+/* =====================================================================
+   soundfont.js — self-contained .sf2 (SoundFont 2) loader & player
+   Parses the RIFF/sfbk structure, decodes 16-bit PCM samples, resolves
+   preset -> instrument -> sample zones, and plays notes through the
+   audio engine bus. No external dependency.
+   Exposed as window.VPS.SoundFont
+   ===================================================================== */
+(function () {
+  const { midiToFreq, clamp } = window.VPS.utils;
+
+  /* ---- Minimal RIFF reader ---- */
+  class Reader {
+    constructor(dv, pos = 0) { this.dv = dv; this.pos = pos; }
+    u8() { return this.dv.getUint8(this.pos++); }
+    u16() { const v = this.dv.getUint16(this.pos, true); this.pos += 2; return v; }
+    s16() { const v = this.dv.getInt16(this.pos, true); this.pos += 2; return v; }
+    u32() { const v = this.dv.getUint32(this.pos, true); this.pos += 4; return v; }
+    str(n) { let s = ''; for (let i = 0; i < n; i++) { const c = this.u8(); if (c) s += String.fromCharCode(c); } return s; }
+  }
+
+  class SoundFont {
+    constructor() {
+      this.samples = [];     // {name, start, end, startLoop, endLoop, rate, pitch, correction, data:Float32Array}
+      this.instruments = []; // {name, zones:[{lo,hi,sampleId,...gens}]}
+      this.presets = [];     // {name, bank, preset, zones:[{lo,hi,instrumentId}]}
+      this.ready = false;
+      this.activeNodes = new Map(); // midi -> {src, gain}
+    }
+
+    /** Parse an ArrayBuffer of a .sf2 file. */
+    async load(arrayBuffer, audioCtx) {
+      this.ctx = audioCtx;
+      const dv = new DataView(arrayBuffer);
+      const r = new Reader(dv);
+      if (r.str(4) !== 'RIFF') throw new Error('Arquivo .sf2 inválido (sem RIFF).');
+      r.u32(); // riff size
+      if (r.str(4) !== 'sfbk') throw new Error('Não é um SoundFont (sfbk).');
+
+      let smplData = null, sm24Data = null;
+      const pdta = {};
+
+      // Walk top-level LIST chunks
+      while (r.pos < dv.byteLength - 8) {
+        const id = r.str(4); const size = r.u32(); const end = r.pos + size + (size % 2);
+        if (id === 'LIST') {
+          const listType = r.str(4);
+          while (r.pos < end - 8) {
+            const sid = r.str(4); const ssize = r.u32(); const send = r.pos + ssize + (ssize % 2);
+            if (listType === 'sdta' && sid === 'smpl') {
+              smplData = new Int16Array(arrayBuffer.slice(r.pos, r.pos + ssize));
+            } else if (listType === 'pdta') {
+              pdta[sid] = { pos: r.pos, size: ssize };
+            }
+            r.pos = send;
+          }
+        }
+        r.pos = end;
+      }
+      if (!smplData) throw new Error('SoundFont sem dados de amostra.');
+
+      this._readShdr(dv, pdta.shdr, smplData);
+      this._readInstruments(dv, pdta);
+      this._readPresets(dv, pdta);
+
+      this.ready = this.presets.length > 0 && this.samples.length > 0;
+      if (!this.ready) throw new Error('SoundFont sem presets utilizáveis.');
+      return this;
+    }
+
+    _readShdr(dv, chunk, smpl) {
+      const r = new Reader(dv, chunk.pos);
+      const count = chunk.size / 46;
+      for (let i = 0; i < count; i++) {
+        const name = r.str(20);
+        const start = r.u32(), end = r.u32(), startLoop = r.u32(), endLoop = r.u32();
+        const rate = r.u32();
+        const pitch = r.u8(); const correction = dv.getInt8(r.pos); r.pos++;
+        r.u16(); /*sampleLink*/ const type = r.u16();
+        if (name === 'EOS' || i === count - 1) break;
+        // Convert the slice of PCM to Float32 (-1..1)
+        const len = end - start;
+        const data = new Float32Array(len);
+        for (let s = 0; s < len; s++) data[s] = smpl[start + s] / 32768;
+        this.samples.push({
+          name, startLoop: startLoop - start, endLoop: endLoop - start,
+          rate, pitch: pitch === 255 ? 60 : pitch, correction, data, type
+        });
+      }
+    }
+
+    _readBag(dv, bagChunk, genChunk) {
+      const br = new Reader(dv, bagChunk.pos);
+      const bagCount = bagChunk.size / 4;
+      const bags = [];
+      for (let i = 0; i < bagCount; i++) { bags.push({ genNdx: br.u16(), modNdx: br.u16() }); }
+      const gr = new Reader(dv, genChunk.pos);
+      const genCount = genChunk.size / 4;
+      const gens = [];
+      for (let i = 0; i < genCount; i++) { gens.push({ op: gr.u16(), amount: gr.u16() }); }
+      return { bags, gens };
+    }
+
+    /** Parse a zone's generators into a tidy object. */
+    _zoneGens(gens, from, to) {
+      const z = { keyLo: 0, keyHi: 127 };
+      for (let i = from; i < to; i++) {
+        const g = gens[i]; if (!g) continue;
+        switch (g.op) {
+          case 43: z.keyLo = g.amount & 255; z.keyHi = (g.amount >> 8) & 255; break; // keyRange
+          case 41: z.instrument = g.amount; break; // instrument id
+          case 53: z.sampleId = g.amount; break;   // sampleID
+          case 58: z.overridePitch = g.amount; break; // overridingRootKey
+          case 8:  z.cutoff = g.amount; break;
+          default: break;
+        }
+      }
+      return z;
+    }
+
+    _readInstruments(dv, pdta) {
+      const ir = new Reader(dv, pdta.inst.pos);
+      const instCount = pdta.inst.size / 22;
+      const headers = [];
+      for (let i = 0; i < instCount; i++) { headers.push({ name: ir.str(20), bagNdx: ir.u16() }); }
+      const { bags, gens } = this._readBag(dv, pdta.ibag, pdta.igen);
+      for (let i = 0; i < headers.length - 1; i++) {
+        const zones = [];
+        for (let b = headers[i].bagNdx; b < headers[i + 1].bagNdx; b++) {
+          const z = this._zoneGens(gens, bags[b].genNdx, bags[b + 1] ? bags[b + 1].genNdx : gens.length);
+          if (z.sampleId !== undefined) zones.push(z);
+        }
+        this.instruments.push({ name: headers[i].name, zones });
+      }
+    }
+
+    _readPresets(dv, pdta) {
+      const pr = new Reader(dv, pdta.phdr.pos);
+      const presetCount = pdta.phdr.size / 38;
+      const headers = [];
+      for (let i = 0; i < presetCount; i++) {
+        const name = pr.str(20); const preset = pr.u16(); const bank = pr.u16();
+        const bagNdx = pr.u16(); pr.u32(); pr.u32(); pr.u32();
+        headers.push({ name, preset, bank, bagNdx });
+      }
+      const { bags, gens } = this._readBag(dv, pdta.pbag, pdta.pgen);
+      for (let i = 0; i < headers.length - 1; i++) {
+        const zones = [];
+        for (let b = headers[i].bagNdx; b < headers[i + 1].bagNdx; b++) {
+          const z = this._zoneGens(gens, bags[b].genNdx, bags[b + 1] ? bags[b + 1].genNdx : gens.length);
+          if (z.instrument !== undefined) zones.push(z);
+        }
+        if (headers[i].name !== 'EOP') this.presets.push({ ...headers[i], zones });
+      }
+    }
+
+    /** Build a list of {name, index} presets for UI. */
+    presetList() {
+      return this.presets.map((p, i) => ({ name: `${p.name} (b${p.bank}:${p.preset})`, index: i }));
+    }
+
+    /** Find the best sample for a given preset + midi note. */
+    _resolveSample(presetIndex, midi) {
+      const preset = this.presets[presetIndex] || this.presets[0];
+      if (!preset) return null;
+      for (const pz of preset.zones) {
+        const inst = this.instruments[pz.instrument];
+        if (!inst) continue;
+        for (const iz of inst.zones) {
+          if (midi >= iz.keyLo && midi <= iz.keyHi) {
+            const sample = this.samples[iz.sampleId];
+            if (sample) return { sample, zone: iz };
+          }
+        }
+      }
+      // fallback: first sample of first instrument
+      const inst = this.instruments[preset.zones[0]?.instrument];
+      const iz = inst?.zones[0];
+      return iz ? { sample: this.samples[iz.sampleId], zone: iz } : null;
+    }
+
+    setPreset(i) { this.currentPreset = clamp(i, 0, this.presets.length - 1); }
+
+    /** Play a note: create an AudioBufferSource pitched to the target. */
+    noteOn(midi, velocity, busIn) {
+      if (!this.ready) return false;
+      const res = this._resolveSample(this.currentPreset || 0, midi);
+      if (!res) return false;
+      const { sample, zone } = res;
+
+      const buf = this.ctx.createBuffer(1, sample.data.length, sample.rate);
+      buf.copyToChannel(sample.data, 0);
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+
+      const rootKey = zone.overridePitch ?? sample.pitch;
+      const targetFreq = midiToFreq(midi);
+      const rootFreq = midiToFreq(rootKey) * Math.pow(2, sample.correction / 1200);
+      src.playbackRate.value = targetFreq / rootFreq;
+
+      // Loop if the sample defines a sane loop region
+      if (sample.endLoop > sample.startLoop && sample.endLoop <= sample.data.length) {
+        src.loop = true;
+        src.loopStart = sample.startLoop / sample.rate;
+        src.loopEnd = sample.endLoop / sample.rate;
+      }
+
+      const gain = this.ctx.createGain();
+      const t = this.ctx.currentTime;
+      const peak = clamp(0.15 + velocity * 0.6, 0.05, 0.9);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(peak, t + 0.005);
+
+      src.connect(gain).connect(busIn);
+      src.start(t);
+      if (this.activeNodes.has(midi)) this.noteOff(midi, busIn, true);
+      this.activeNodes.set(midi, { src, gain });
+      return true;
+    }
+
+    noteOff(midi, busIn, immediate = false) {
+      const n = this.activeNodes.get(midi);
+      if (!n) return;
+      const t = this.ctx.currentTime;
+      const rel = immediate ? 0.03 : 0.4;
+      n.gain.gain.cancelScheduledValues(t);
+      n.gain.gain.setTargetAtTime(0.0001, t, rel / 4);
+      try { n.src.stop(t + rel + 0.1); } catch (e) {}
+      this.activeNodes.delete(midi);
+    }
+
+    allOff(busIn) { Array.from(this.activeNodes.keys()).forEach(m => this.noteOff(m, busIn, true)); }
+  }
+
+  window.VPS = window.VPS || {};
+  window.VPS.SoundFont = SoundFont;
+})();
+
+
+/* ===== js/player.js ===== */
+/* =====================================================================
+   player.js — audio-file player (mp3/wav/ogg/flac/aac/…)
+   Wraps an <audio> element routed into the engine analyser via a
+   MediaElementSource, exposing transport controls.
+   Exposed as window.VPS.Player
+   ===================================================================== */
+(function () {
+  const { fmtTime, clamp } = window.VPS.utils;
+
+  class Player {
+    constructor(engine) {
+      this.engine = engine;
+      this.audio = new Audio();
+      this.audio.crossOrigin = 'anonymous';
+      this.audio.preload = 'auto';
+      this.sourceNode = null;
+      this.gainNode = null;
+      this.loaded = false;
+      this.loop = false;
+      this._url = null;
+      this._cbs = {};
+      this._bindEvents();
+    }
+
+    on(evt, fn) { this._cbs[evt] = fn; }
+    _emit(evt, payload) { if (this._cbs[evt]) this._cbs[evt](payload); }
+
+    /** Route the element through Web Audio so the analyser sees it. */
+    _connect() {
+      this.engine.ensure();
+      if (this.sourceNode) return;
+      this.sourceNode = this.engine.ctx.createMediaElementSource(this.audio);
+      this.gainNode = this.engine.ctx.createGain();
+      this.gainNode.gain.value = 0.8;
+      this.sourceNode.connect(this.gainNode);
+      this.engine.connectSource(this.gainNode);
+    }
+
+    async loadFile(file) {
+      if (this._url) URL.revokeObjectURL(this._url);
+      this._url = URL.createObjectURL(file);
+      this.audio.src = this._url;
+      this.audio.loop = this.loop;
+      this._connect();
+      this.loaded = true;
+      this._name = file.name;
+      this._emit('loaded', { name: file.name });
+    }
+
+    async play() {
+      if (!this.loaded) return;
+      this.engine.ensure();
+      if (this.engine.ctx.state === 'suspended') await this.engine.ctx.resume();
+      await this.audio.play();
+      this._emit('play');
+    }
+    pause() { this.audio.pause(); this._emit('pause'); }
+    toggle() { this.audio.paused ? this.play() : this.pause(); }
+    stop() { this.audio.pause(); this.audio.currentTime = 0; this._emit('stop'); }
+
+    seekFraction(f) {
+      if (!this.loaded || !isFinite(this.audio.duration)) return;
+      this.audio.currentTime = clamp(f, 0, 1) * this.audio.duration;
+    }
+    setVolume(v) { if (this.gainNode) this.gainNode.gain.value = clamp(v, 0, 1); this._vol = v; }
+    setLoop(on) { this.loop = on; this.audio.loop = on; }
+
+    get isPlaying() { return this.loaded && !this.audio.paused; }
+    get name() { return this._name || 'Player inativo'; }
+
+    _bindEvents() {
+      this.audio.addEventListener('timeupdate', () => {
+        const d = this.audio.duration || 0, c = this.audio.currentTime || 0;
+        let buf = 0;
+        try { if (this.audio.buffered.length) buf = this.audio.buffered.end(this.audio.buffered.length - 1) / (d || 1); } catch (e) {}
+        this._emit('time', { cur: c, dur: d, frac: d ? c / d : 0, buf, label: `${fmtTime(c)} / ${fmtTime(d)}` });
+      });
+      this.audio.addEventListener('loadedmetadata', () => {
+        this._emit('meta', { dur: this.audio.duration });
+      });
+      this.audio.addEventListener('ended', () => this._emit('ended'));
+      this.audio.addEventListener('play', () => this._emit('play'));
+      this.audio.addEventListener('pause', () => this._emit('pause'));
+    }
+  }
+
+  window.VPS = window.VPS || {};
+  window.VPS.Player = Player;
+})();
+
+
+/* ===== js/piano.js ===== */
+/* =====================================================================
+   piano.js — builds the 88-key keyboard and routes input
+   Handles: mouse drag-glide, multi-touch, physical keyboard mapping,
+   octave shifting, labels, sustain.
+   Exposed as window.VPS.Piano
+   ===================================================================== */
+(function () {
+  const U = window.VPS.utils;
+  const { FIRST_MIDI, LAST_MIDI, isBlackKey, midiToName } = U;
+
+  // Physical keyboard -> semitone offsets from base octave C
+  const KEY_MAP = {
+    'a': 0, 'w': 1, 's': 2, 'e': 3, 'd': 4, 'f': 5, 't': 6,
+    'g': 7, 'y': 8, 'h': 9, 'u': 10, 'j': 11,
+    'k': 12, 'o': 13, 'l': 14, 'p': 15, ';': 16
+  };
+
+  class Piano {
+    constructor(rootEl, callbacks) {
+      this.root = rootEl;
+      this.cb = callbacks;            // { onNoteOn(midi,vel), onNoteOff(midi) }
+      this.keyEls = new Map();        // midi -> element
+      this.held = new Set();          // currently sounding midis
+      this.physicalHeld = new Set();  // physical-keyboard midis
+      this.baseOctave = 4;            // C4 default for physical keys
+      this.sustain = false;
+      this.mouseDown = false;
+      this._build();
+      this._bindPointer();
+      this._bindKeyboard();
+    }
+
+    _build() {
+      this.root.innerHTML = '';
+      const whites = [];
+      // First pass: white keys define the flex grid
+      for (let m = FIRST_MIDI; m <= LAST_MIDI; m++) {
+        if (!isBlackKey(m)) {
+          const el = this._makeKey(m, 'white');
+          this.root.appendChild(el);
+          whites.push({ m, el });
+          this.keyEls.set(m, el);
+        }
+      }
+      // Second pass: position black keys absolutely between whites
+      const whiteW = 100 / whites.length; // percent per white key
+      let wi = 0;
+      for (let m = FIRST_MIDI; m <= LAST_MIDI; m++) {
+        if (isBlackKey(m)) {
+          const el = this._makeKey(m, 'black');
+          // black key sits straddling the boundary after the previous white
+          const leftPct = wi * whiteW - whiteW * 0.295;
+          el.style.left = leftPct + '%';
+          el.style.width = (whiteW * 0.62) + '%';
+          this.root.appendChild(el);
+          this.keyEls.set(m, el);
+        } else {
+          wi++;
+        }
+      }
+    }
+
+    _makeKey(midi, kind) {
+      const el = document.createElement('div');
+      el.className = `key ${kind}`;
+      el.dataset.midi = midi;
+      const lbl = document.createElement('span');
+      lbl.className = 'lbl';
+      lbl.textContent = midiToName(midi);
+      el.appendChild(lbl);
+      return el;
+    }
+
+    /* ---------- Sounding ---------- */
+    press(midi, vel = 0.8, fromPhysical = false) {
+      if (midi < FIRST_MIDI || midi > LAST_MIDI) return;
+      const el = this.keyEls.get(midi);
+      if (!el) return;
+      if (!this.held.has(midi)) {
+        this.held.add(midi);
+        el.classList.add('active');
+        this.cb.onNoteOn(midi, vel);
+      }
+      if (fromPhysical) this.physicalHeld.add(midi);
+    }
+
+    release(midi, fromPhysical = false) {
+      const el = this.keyEls.get(midi);
+      if (!el) return;
+      if (fromPhysical) this.physicalHeld.delete(midi);
+      if (this.sustain) return;        // sustain holds the note
+      if (this.held.has(midi)) {
+        this.held.delete(midi);
+        el.classList.remove('active');
+        this.cb.onNoteOff(midi);
+      }
+    }
+
+    /** Unconditional note-off (ignores sustain) — used when re-pitching octaves. */
+    forceRelease(midi) {
+      const el = this.keyEls.get(midi);
+      this.physicalHeld.delete(midi);
+      if (this.held.has(midi)) {
+        this.held.delete(midi);
+        if (el) el.classList.remove('active');
+        this.cb.onNoteOff(midi);
+      }
+    }
+
+    releaseAll() {
+      this.held.forEach(m => {
+        const el = this.keyEls.get(m); if (el) el.classList.remove('active');
+        this.cb.onNoteOff(m);
+      });
+      this.held.clear();
+      this.physicalHeld.clear();
+    }
+
+    setSustain(on) {
+      this.sustain = on;
+      if (!on) {
+        // release everything not physically held
+        Array.from(this.held).forEach(m => {
+          if (!this.physicalHeld.has(m)) this.release(m);
+        });
+      }
+    }
+
+    setLabels(on) { this.root.classList.toggle('show-labels', on); }
+
+    /* ---------- Pointer (mouse + touch) ---------- */
+    _midiFromEvent(target) {
+      const el = target.closest && target.closest('.key');
+      return el ? parseInt(el.dataset.midi, 10) : null;
+    }
+
+    _bindPointer() {
+      const down = (e) => {
+        const m = this._midiFromEvent(e.target);
+        if (m == null) return;
+        e.preventDefault();
+        this.mouseDown = true;
+        this._lastGlide = m;
+        this.press(m, 0.85);
+      };
+      const move = (e) => {
+        if (!this.mouseDown) return;
+        const t = e.touches ? e.touches[0] : e;
+        const el = document.elementFromPoint(t.clientX, t.clientY);
+        if (!el) return;
+        const m = this._midiFromEvent(el);
+        if (m != null && m !== this._lastGlide) {
+          if (this._lastGlide != null) this.release(this._lastGlide);
+          this._lastGlide = m;
+          this.press(m, 0.85);
+        }
+      };
+      const up = () => {
+        if (this._lastGlide != null) this.release(this._lastGlide);
+        this._lastGlide = null;
+        this.mouseDown = false;
+      };
+
+      this.root.addEventListener('mousedown', down);
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+
+      // Multi-touch: track each touch independently
+      this._touches = new Map();
+      this.root.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        for (const t of e.changedTouches) {
+          const el = document.elementFromPoint(t.clientX, t.clientY);
+          const m = el ? this._midiFromEvent(el) : null;
+          if (m != null) { this._touches.set(t.identifier, m); this.press(m, 0.9); }
+        }
+      }, { passive: false });
+      this.root.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        for (const t of e.changedTouches) {
+          const el = document.elementFromPoint(t.clientX, t.clientY);
+          const m = el ? this._midiFromEvent(el) : null;
+          const prev = this._touches.get(t.identifier);
+          if (m != null && m !== prev) {
+            if (prev != null) this.release(prev);
+            this._touches.set(t.identifier, m);
+            this.press(m, 0.9);
+          }
+        }
+      }, { passive: false });
+      const tEnd = (e) => {
+        for (const t of e.changedTouches) {
+          const m = this._touches.get(t.identifier);
+          if (m != null) this.release(m);
+          this._touches.delete(t.identifier);
+        }
+      };
+      this.root.addEventListener('touchend', tEnd);
+      this.root.addEventListener('touchcancel', tEnd);
+    }
+
+    /* ---------- Physical keyboard ---------- */
+    _bindKeyboard() {
+      // Map a held letter -> the actual midi it triggered (so octave changes
+      // and key-up always target the correct note even if the octave shifted).
+      this._letterMidi = new Map();
+
+      window.addEventListener('keydown', (e) => {
+        if (e.repeat) return;
+        const tag = (e.target.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+        const k = e.key.toLowerCase();
+        if (k === 'z') { this.shiftOctave(-1); return; }
+        if (k === 'x') { this.shiftOctave(1); return; }
+        if (k in KEY_MAP) {
+          if (this._letterMidi.has(k)) return;            // already down
+          const midi = (this.baseOctave + 1) * 12 + KEY_MAP[k];
+          this._letterMidi.set(k, midi);
+          this.press(midi, 0.8, true);
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (this._letterMidi.has(k)) {
+          const midi = this._letterMidi.get(k);           // release the note we actually pressed
+          this._letterMidi.delete(k);
+          this.release(midi, true);
+        }
+      });
+    }
+
+    shiftOctave(dir) {
+      const next = U.clamp(this.baseOctave + dir, 0, 7);
+      if (next === this.baseOctave) return;
+      const delta = (next - this.baseOctave) * 12;
+      this.baseOctave = next;
+
+      // Snapshot every note currently sounding (covers both physically-held keys
+      // AND notes being sustained after their key was released).
+      const sounding = Array.from(this.held);
+      // Reverse-lookup: which letter (if any) triggered each sounding midi.
+      const midiToLetter = new Map();
+      for (const [k, m] of this._letterMidi.entries()) midiToLetter.set(m, k);
+
+      for (const oldMidi of sounding) {
+        const newMidi = oldMidi + delta;
+        const letter = midiToLetter.get(oldMidi);
+        this.forceRelease(oldMidi);                 // stop the old pitch (ignores sustain)
+        if (letter) this._letterMidi.delete(letter);
+
+        if (newMidi >= FIRST_MIDI && newMidi <= LAST_MIDI) {
+          this.press(newMidi, 0.8, !!letter);       // mark physical only if a key drives it
+          if (letter) this._letterMidi.set(letter, newMidi);
+        }
+        // if out of range, the note is simply dropped
+      }
+
+      if (this.cb.onOctave) this.cb.onOctave(this.baseOctave);
+    }
+  }
+
+  window.VPS = window.VPS || {};
+  window.VPS.Piano = Piano;
+})();
+
+
+/* ===== js/visualizer.js ===== */
+/* =====================================================================
+   visualizer.js — real-time 3D audio visualizer (Three.js / WebGL)
+   Three modes: particles · waves · rings. Reacts to the engine analyser.
+   Neon additive glow, beat detection, auto-rotation, quality scaling.
+   Exposed as window.VPS.Visualizer
+   ===================================================================== */
+(function () {
+  const U = window.VPS.utils;
+  const { clamp, lerp, hexToRgb01 } = U;
+
+  class Visualizer {
+    constructor(canvas, engine) {
+      this.canvas = canvas;
+      this.engine = engine;
+      this.mode = 'particles';
+      this.sensitivity = 1.4;
+      this.glow = 0.7;
+      this.color = hexToRgb01('#22e6ff');
+      this.autoRotate = true;
+      this.bloom = true;
+      this.density = 1.0;
+      this.qualityScale = 1.0;
+      this.running = false;
+
+      this.energy = 0;       // smoothed loudness
+      this.beat = 0;         // beat flash 0..1
+      this._beatAvg = 0;
+      this._fpsT = performance.now();
+      this._fpsFrames = 0;
+      this.fps = 0;
+      this.peak = 0;
+
+      this._initThree();
+      this._buildScene();
+      window.addEventListener('resize', () => this._resize());
+      this._resize();
+    }
+
+    _initThree() {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas, antialias: true, alpha: true, powerPreference: 'high-performance'
+      });
+      this.renderer.setClearColor(0x000000, 0);
+      this.scene = new THREE.Scene();
+      this.scene.fog = new THREE.FogExp2(0x04060a, 0.018);
+      this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
+      this.camera.position.set(0, 6, 64);
+      this.camera.lookAt(0, 0, 0);
+
+      const amb = new THREE.AmbientLight(0x223044, 0.6);
+      this.scene.add(amb);
+      this.pointLight = new THREE.PointLight(0x22e6ff, 2.2, 200);
+      this.pointLight.position.set(0, 20, 30);
+      this.scene.add(this.pointLight);
+
+      this.group = new THREE.Group();
+      this.scene.add(this.group);
+    }
+
+    /* ---------- Build all visual layers (toggled per mode) ---------- */
+    _buildScene() {
+      this._buildParticles();
+      this._buildWaves();
+      this._buildRings();
+      this._buildCore();
+      this._buildGrid();
+      this.setMode('particles');
+    }
+
+    _maxParticles() {
+      // base on quality + density
+      return Math.floor(7000 * this.qualityScale * this.density);
+    }
+
+    _buildParticles() {
+      const N = 9000; // allocate max, draw subset
+      const pos = new Float32Array(N * 3);
+      const col = new Float32Array(N * 3);
+      this._pBase = new Float32Array(N * 3);  // resting positions on a sphere shell
+      this._pSeed = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        // distribute on a fibonacci sphere for even spread
+        const t = i / N;
+        const inc = Math.acos(1 - 2 * t);
+        const az = Math.PI * (1 + Math.sqrt(5)) * i;
+        const r = 18 + (i % 7);
+        const x = r * Math.sin(inc) * Math.cos(az);
+        const y = r * Math.cos(inc);
+        const z = r * Math.sin(inc) * Math.sin(az);
+        this._pBase.set([x, y, z], i * 3);
+        pos.set([x, y, z], i * 3);
+        col.set([this.color.r, this.color.g, this.color.b], i * 3);
+        this._pSeed[i] = Math.random() * 6.28;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const mat = new THREE.PointsMaterial({
+        size: 0.5, vertexColors: true, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+        map: this._dot(), sizeAttenuation: true
+      });
+      this.particles = new THREE.Points(geo, mat);
+      this.group.add(this.particles);
+    }
+
+    _dot() {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grd.addColorStop(0, 'rgba(255,255,255,1)');
+      grd.addColorStop(0.25, 'rgba(255,255,255,0.85)');
+      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+      const tex = new THREE.Texture(c); tex.needsUpdate = true; return tex;
+    }
+
+    _buildWaves() {
+      this.waves = new THREE.Group();
+      this.BANDS = 96;
+      this._waveLines = [];
+      for (let row = 0; row < 5; row++) {
+        const pts = [];
+        for (let i = 0; i < this.BANDS; i++) pts.push(new THREE.Vector3((i - this.BANDS / 2) * 0.7, 0, row * 4 - 8));
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        const mat = new THREE.LineBasicMaterial({
+          color: new THREE.Color(this.color.r, this.color.g, this.color.b),
+          transparent: true, opacity: 0.85 - row * 0.12, blending: THREE.AdditiveBlending
+        });
+        const line = new THREE.Line(geo, mat);
+        this.waves.add(line);
+        this._waveLines.push(line);
+      }
+      this.waves.visible = false;
+      this.group.add(this.waves);
+    }
+
+    _buildRings() {
+      this.rings = new THREE.Group();
+      this._ringMeshes = [];
+      for (let i = 0; i < 26; i++) {
+        const geo = new THREE.TorusGeometry(6 + i * 1.4, 0.08, 8, 80);
+        const mat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(this.color.r, this.color.g, this.color.b),
+          transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending
+        });
+        const m = new THREE.Mesh(geo, mat);
+        m.rotation.x = Math.PI / 2;
+        this.rings.add(m);
+        this._ringMeshes.push(m);
+      }
+      this.rings.visible = false;
+      this.group.add(this.rings);
+    }
+
+    _buildCore() {
+      // pulsing neon core sphere present in all modes
+      const geo = new THREE.IcosahedronGeometry(3.4, 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(this.color.r, this.color.g, this.color.b),
+        transparent: true, opacity: 0.16, wireframe: true, blending: THREE.AdditiveBlending
+      });
+      this.core = new THREE.Mesh(geo, mat);
+      this.group.add(this.core);
+      const glowGeo = new THREE.SphereGeometry(2.2, 24, 24);
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(this.color.r, this.color.g, this.color.b),
+        transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending
+      });
+      this.coreGlow = new THREE.Mesh(glowGeo, glowMat);
+      this.group.add(this.coreGlow);
+    }
+
+    _buildGrid() {
+      const grid = new THREE.GridHelper(160, 40, 0x10303f, 0x0a1a24);
+      grid.position.y = -22;
+      grid.material.transparent = true; grid.material.opacity = 0.25;
+      this.grid = grid;
+      this.scene.add(grid);
+    }
+
+    /* ---------- Public setters ---------- */
+    setMode(mode) {
+      this.mode = mode;
+      this.particles.visible = mode === 'particles';
+      this.waves.visible = mode === 'waves';
+      this.rings.visible = mode === 'rings';
+    }
+    setSensitivity(v) { this.sensitivity = v; }
+    setGlow(v) { this.glow = v; }
+    setDensity(v) { this.density = v; }
+    setAutoRotate(v) { this.autoRotate = v; }
+    setColor(hex) {
+      this.color = hexToRgb01(hex);
+      const c = new THREE.Color(this.color.r, this.color.g, this.color.b);
+      this.pointLight.color = c;
+      this._waveLines.forEach(l => l.material.color = c.clone());
+      this._ringMeshes.forEach(m => m.material.color = c.clone());
+      this.core.material.color = c.clone();
+      this.coreGlow.material.color = c.clone();
+      // recolor particle buffer
+      const col = this.particles.geometry.attributes.color.array;
+      for (let i = 0; i < col.length; i += 3) { col[i] = this.color.r; col[i + 1] = this.color.g; col[i + 2] = this.color.b; }
+      this.particles.geometry.attributes.color.needsUpdate = true;
+    }
+    setQuality(q) {
+      const map = { low: 0.45, medium: 0.7, high: 1.0, ultra: 1.0 };
+      this.qualityScale = map[q] ?? 0.7;
+      const pr = { low: 1, medium: 1.25, high: 1.6, ultra: 2 }[q] ?? 1.25;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, pr));
+      this._resize();
+    }
+    setBloom(on) { this.bloom = on; }
+
+    _resize() {
+      const w = window.innerWidth, h = window.innerHeight;
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+    }
+
+    start() { if (!this.running) { this.running = true; this._loop(); } }
+
+    /* ---------- Animation loop ---------- */
+    _loop() {
+      if (!this.running) return;
+      requestAnimationFrame(() => this._loop());
+      const data = this.engine.poll();
+      const now = performance.now() * 0.001;
+
+      // ----- audio analysis -----
+      let bass = 0, mid = 0, treble = 0, total = 0;
+      if (data) {
+        const f = data.freq, n = f.length;
+        const bEnd = (n * 0.08) | 0, mEnd = (n * 0.4) | 0;
+        for (let i = 0; i < n; i++) {
+          const v = f[i] / 255; total += v;
+          if (i < bEnd) bass += v; else if (i < mEnd) mid += v; else treble += v;
+        }
+        bass /= bEnd || 1; mid /= (mEnd - bEnd) || 1; treble /= (n - mEnd) || 1;
+        total /= n;
+      }
+      const target = clamp(total * this.sensitivity * 2.4, 0, 1.6);
+      this.energy = lerp(this.energy, target, 0.18);
+      this.peak = Math.max(this.peak * 0.95, this.energy);
+
+      // simple beat detection on bass
+      this._beatAvg = lerp(this._beatAvg, bass, 0.1);
+      if (bass > this._beatAvg * 1.45 && bass > 0.25) this.beat = 1;
+      this.beat *= 0.9;
+
+      const rot = this.autoRotate ? 0.0016 + this.energy * 0.004 : 0;
+      this.group.rotation.y += rot;
+
+      if (this.mode === 'particles') this._animParticles(now, data, bass, treble);
+      else if (this.mode === 'waves') this._animWaves(data);
+      else this._animRings(bass, mid, treble);
+
+      this._animCore();
+
+      // camera subtle dolly with energy
+      const camZ = 64 - this.energy * 10;
+      this.camera.position.z = lerp(this.camera.position.z, camZ, 0.05);
+      this.pointLight.intensity = 1.6 + this.energy * 3 + this.beat * 2;
+
+      this.renderer.render(this.scene, this.camera);
+
+      // FPS
+      this._fpsFrames++;
+      if (performance.now() - this._fpsT > 500) {
+        this.fps = Math.round(this._fpsFrames * 1000 / (performance.now() - this._fpsT));
+        this._fpsFrames = 0; this._fpsT = performance.now();
+        if (this.onStats) this.onStats({ fps: this.fps, peak: this.peak, energy: this.energy });
+      }
+    }
+
+    _animParticles(now, data, bass, treble) {
+      const pos = this.particles.geometry.attributes.position.array;
+      const base = this._pBase;
+      const draw = this._maxParticles();
+      this.particles.geometry.setDrawRange(0, draw);
+      const f = data ? data.freq : null;
+      const fn = f ? f.length : 1;
+      const e = this.energy, glowSize = 0.42 + this.glow * 0.5;
+      for (let i = 0; i < draw; i++) {
+        const i3 = i * 3;
+        const seed = this._pSeed[i];
+        // map particle to a frequency bin for reactive displacement
+        const bin = f ? (f[(i % fn)] / 255) : 0;
+        const pulse = 1 + e * 0.5 + bin * 1.6 + Math.sin(now * 2 + seed) * 0.04;
+        pos[i3] = base[i3] * pulse;
+        pos[i3 + 1] = base[i3 + 1] * pulse + Math.sin(now * 1.4 + seed) * (0.4 + e);
+        pos[i3 + 2] = base[i3 + 2] * pulse;
+      }
+      this.particles.geometry.attributes.position.needsUpdate = true;
+      this.particles.material.size = glowSize + bass * 0.8 + this.beat * 0.6;
+      this.particles.material.opacity = 0.7 + this.glow * 0.3;
+    }
+
+    _animWaves(data) {
+      if (!data) return;
+      const f = data.freq;
+      this._waveLines.forEach((line, row) => {
+        const arr = line.geometry.attributes.position.array;
+        for (let i = 0; i < this.BANDS; i++) {
+          const bin = Math.floor(i / this.BANDS * f.length * 0.6);
+          const amp = (f[bin] / 255) * (10 + this.energy * 14) * this.sensitivity;
+          arr[i * 3 + 1] = amp * (1 - row * 0.12);
+        }
+        line.geometry.attributes.position.needsUpdate = true;
+        line.material.opacity = (0.85 - row * 0.12) * (0.5 + this.glow * 0.6);
+      });
+      this.waves.rotation.x = -0.25;
+    }
+
+    _animRings(bass, mid, treble) {
+      this._ringMeshes.forEach((m, i) => {
+        const band = i < 9 ? bass : i < 18 ? mid : treble;
+        const s = 1 + band * (0.5 + this.sensitivity * 0.6) + this.beat * 0.3;
+        m.scale.set(s, s, s);
+        m.material.opacity = (0.25 + band * 0.7) * (0.5 + this.glow * 0.6);
+        m.rotation.z += 0.002 * (i % 3 + 1);
+      });
+      this.rings.rotation.y += 0.003;
+    }
+
+    _animCore() {
+      const s = 1 + this.energy * 0.6 + this.beat * 0.4;
+      this.core.scale.set(s, s, s);
+      this.core.rotation.x += 0.004; this.core.rotation.y += 0.006;
+      this.coreGlow.scale.set(s * 1.1, s * 1.1, s * 1.1);
+      this.coreGlow.material.opacity = (0.25 + this.energy * 0.5) * (0.4 + this.glow * 0.6);
+      this.core.material.opacity = (0.12 + this.energy * 0.4) * (0.5 + this.glow * 0.5);
+    }
+  }
+
+  window.VPS = window.VPS || {};
+  window.VPS.Visualizer = Visualizer;
+})();
+
+
+/* ===== js/app.js ===== */
+/* =====================================================================
+   app.js — orchestrator: wires every module to the UI
+   ===================================================================== */
+(function () {
+  const U = window.VPS.utils;
+  const { $, $$, toast, midiToName } = U;
+  const engine = window.VPS.engine;
+
+  // ---- module instances ----
+  let soundfont = null;          // active SoundFont (null = synth fallback)
+  let usingSF = false;
+  const player = new window.VPS.Player(engine);
+  let viz = null;
+  let piano = null;
+
+  /* ===================================================================
+     NOTE ROUTING — piano keys -> soundfont OR synth fallback
+     =================================================================== */
+  // Tracks which engine currently produces each sounding midi: 'sf' | 'synth'.
+  // Used to re-voice held/sustained notes the instant the sound source changes.
+  const soundingSource = new Map();
+
+  function startNote(midi, vel) {
+    let played = false;
+    if (usingSF && soundfont && soundfont.ready) {
+      played = soundfont.noteOn(midi, vel, engine.pianoBus);
+    }
+    if (played) { soundingSource.set(midi, 'sf'); }
+    else { engine.noteOn(midi, vel); soundingSource.set(midi, 'synth'); }
+  }
+  // sfRef lets callers stop SF notes even after the global `soundfont` was nulled.
+  function stopNote(midi, sfRef) {
+    const sf = sfRef || soundfont;
+    const src = soundingSource.get(midi);
+    if (src === 'sf' && sf) sf.noteOff(midi, engine.pianoBus);
+    else if (src === 'synth') engine.noteOff(midi);
+    else { // unknown — stop on both to be safe
+      if (sf) sf.noteOff(midi, engine.pianoBus);
+      engine.noteOff(midi);
+    }
+    soundingSource.delete(midi);
+  }
+
+  function noteOn(midi, vel) {
+    engine.ensure();
+    markLive();
+    startNote(midi, vel);
+    if (viz) viz.start();
+    startVizStage();
+  }
+  function noteOff(midi) {
+    stopNote(midi);
+  }
+
+  /**
+   * Re-voice every note currently sounding (including sustained ones) so a
+   * change of instrument / SoundFont / preset takes effect immediately,
+   * without needing to re-press keys. The note set lives in piano.held, so
+   * sustain state is preserved — only the underlying audio voice is swapped.
+   * `sfRef` is the SoundFont to stop the OLD voices on (needed during reset
+   * when the global `soundfont` has already been switched).
+   */
+  function revoiceAll(sfRef) {
+    if (!piano) return;
+    const notes = Array.from(piano.held);   // currently sounding (held or sustained)
+    if (!notes.length) return;
+    for (const midi of notes) {
+      stopNote(midi, sfRef);   // stop on whatever source was playing it
+      startNote(midi, 0.8);    // restart on the now-active source (sf or synth)
+    }
+  }
+
+  /* ===================================================================
+     PIANO
+     =================================================================== */
+  piano = new window.VPS.Piano($('#piano'), {
+    onNoteOn: noteOn,
+    onNoteOff: noteOff,
+    onOctave: (oct) => { $('#oct-read').textContent = 'C' + oct; }
+  });
+
+  $('#oct-up').addEventListener('click', () => piano.shiftOctave(1));
+  $('#oct-down').addEventListener('click', () => piano.shiftOctave(-1));
+  $('#show-labels').addEventListener('change', (e) => piano.setLabels(e.target.checked));
+  $('#sustain-toggle').addEventListener('change', (e) => piano.setSustain(e.target.checked));
+  // piano volume controls a live gain bus (0% = silent, affects held notes too)
+  $('#piano-vol').addEventListener('input', (e) => engine.setPianoVolume(e.target.value / 100));
+
+  // center the keyboard scroll on middle C at start
+  requestAnimationFrame(() => {
+    const sc = $('#piano-scroll');
+    sc.scrollLeft = (sc.scrollWidth - sc.clientWidth) * 0.42;
+  });
+
+  /* ===================================================================
+     VISUALIZER
+     =================================================================== */
+  viz = new window.VPS.Visualizer($('#viz-canvas'), engine);
+  viz.onStats = ({ fps, peak }) => {
+    $('#fps-read').textContent = fps;
+    $('#peak-read').textContent = peak.toFixed(2);
+  };
+  viz.start(); // ambient idle motion
+
+  function startVizStage() { $('#stage').classList.add('playing'); }
+
+  // quick controls (right panel)
+  $('#viz-mode-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $$('#viz-mode-seg button').forEach(x => x.classList.remove('is-active'));
+    b.classList.add('is-active');
+    viz.setMode(b.dataset.mode);
+    $('#mode-read').textContent = b.dataset.mode.toUpperCase();
+  });
+  $('#sens-range').addEventListener('input', (e) => {
+    const v = e.target.value / 100; viz.setSensitivity(v);
+    $('#sens-val').textContent = v.toFixed(1) + '×';
+  });
+  $('#glow-range').addEventListener('input', (e) => {
+    const v = e.target.value / 100; viz.setGlow(v);
+    $('#glow-val').textContent = e.target.value + '%';
+  });
+  $('#swatches').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $$('#swatches button').forEach(x => x.classList.remove('is-active'));
+    b.classList.add('is-active');
+    const hex = getComputedStyle(b).getPropertyValue('--s').trim();
+    applyAccent(hex);
+  });
+
+  function applyAccent(hex) {
+    document.documentElement.style.setProperty('--s', hex);
+    document.documentElement.style.setProperty('--s-soft', hex + '55');
+    document.documentElement.style.setProperty('--s-glow', hex + 'aa');
+    viz.setColor(hex);
+  }
+
+  /* ===================================================================
+     SOUNDFONT IMPORT
+     =================================================================== */
+  const sfInput = $('#sf-input');
+  setupDrop($('#sf-drop'), sfInput, handleSF);
+  sfInput.addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    if (f) handleSF(f);
+    e.target.value = '';   // allow re-selecting the same file later
+  });
+
+  async function handleSF(file) {
+    if (!/\.sf2$/i.test(file.name)) { toast('Selecione um arquivo .sf2 válido.'); return; }
+    toast('Carregando SoundFont…');
+    engine.ensure();
+    try {
+      const buf = await file.arrayBuffer();
+      const sf = new window.VPS.SoundFont();
+      await sf.load(buf, engine.ctx);
+      sf.setPreset(0);
+      const oldSF = soundfont;               // remember the previous SF (if any) to stop its voices
+      soundfont = sf; usingSF = true;
+      $('#sf-name').textContent = file.name;
+      // populate preset list
+      const sel = $('#sf-preset'); sel.innerHTML = '';
+      sf.presetList().forEach(p => {
+        const o = document.createElement('option'); o.value = p.index; o.textContent = p.name; sel.appendChild(o);
+      });
+      $('#sf-preset-row').hidden = false;
+      $('#sf-reset').disabled = false;       // becomes clickable now that an SF2 is active
+      revoiceAll(oldSF);                      // stop held notes on the OLD source, restart on the new SF
+      if (oldSF && oldSF !== sf) oldSF.allOff(engine.pianoBus);  // kill any lingering old SF voices
+      toast(`SoundFont carregado · ${sf.presets.length} presets`);
+    } catch (err) {
+      console.error(err);
+      toast('Falha ao ler SoundFont: ' + err.message, 4000);
+    }
+  }
+
+  $('#sf-preset').addEventListener('change', (e) => {
+    if (soundfont) { soundfont.setPreset(parseInt(e.target.value, 10)); revoiceAll(); }
+  });
+  $('#sf-reset').addEventListener('click', () => {
+    if (!usingSF) return;                      // guard: nothing to reset
+    const oldSF = soundfont;
+    usingSF = false; soundfont = null;         // switch source to synth FIRST...
+    revoiceAll(oldSF);                         // ...then re-voice held/sustained notes onto the synth
+    if (oldSF) oldSF.allOff(engine.pianoBus);  // silence any lingering SF voices that weren't re-voiced
+    $('#sf-name').textContent = 'Piano padrão';
+    $('#sf-preset').innerHTML = '';            // clear options
+    $('#sf-preset-row').hidden = true;         // hide the preset selector
+    $('#sf-reset').disabled = true;            // grey out until another SF2 is imported
+    toast('Som padrão restaurado.');
+  });
+
+  /* ===================================================================
+     AUDIO FILE PLAYER
+     =================================================================== */
+  const audioInput = $('#audio-input');
+  setupDrop($('#audio-drop'), audioInput, handleAudio);
+  audioInput.addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    if (f) handleAudio(f);
+    e.target.value = '';   // allow re-selecting the same file later
+  });
+
+  async function handleAudio(file) {
+    engine.ensure();
+    try {
+      await player.loadFile(file);
+      $('#audio-name').textContent = file.name;
+      $('#track-title').textContent = file.name;
+      toast('Áudio pronto: ' + file.name);
+    } catch (err) {
+      toast('Não foi possível carregar o áudio.');
+    }
+  }
+
+  player.on('time', (d) => {
+    $('#progress-fill').style.width = (d.frac * 100) + '%';
+    $('#progress-knob').style.left = (d.frac * 100) + '%';
+    $('.progress-buf').style.width = (d.buf * 100) + '%';
+    $('#time-cur').textContent = d.label.split(' / ')[0];
+    $('#time-dur').textContent = d.label.split(' / ')[1];
+  });
+  player.on('play', () => { $('#transport').classList.add('playing'); markLive(); startVizStage(); viz.start(); });
+  player.on('pause', () => { $('#transport').classList.remove('playing'); markIdleSoon(); });
+  player.on('stop', () => { $('#transport').classList.remove('playing'); });
+  player.on('ended', () => { if (!player.loop) { $('#transport').classList.remove('playing'); markIdleSoon(); } });
+
+  $('#btn-play').addEventListener('click', () => {
+    if (!player.loaded) { toast('Importe um arquivo de áudio primeiro.'); return; }
+    player.toggle();
+  });
+  $('#btn-stop').addEventListener('click', () => player.stop());
+  $('#btn-loop').addEventListener('click', (e) => {
+    player.setLoop(!player.loop);
+    e.currentTarget.classList.toggle('is-active', player.loop);
+    toast(player.loop ? 'Repetição ativada' : 'Repetição desativada');
+  });
+  $('#player-vol').addEventListener('input', (e) => player.setVolume(e.target.value / 100));
+
+  // progress bar seeking (click + drag + keyboard)
+  const progress = $('#progress');
+  let seeking = false;
+  const seekAt = (clientX) => {
+    const r = progress.getBoundingClientRect();
+    player.seekFraction((clientX - r.left) / r.width);
+  };
+  progress.addEventListener('mousedown', (e) => { seeking = true; seekAt(e.clientX); });
+  window.addEventListener('mousemove', (e) => { if (seeking) seekAt(e.clientX); });
+  window.addEventListener('mouseup', () => { seeking = false; });
+  progress.addEventListener('touchstart', (e) => seekAt(e.touches[0].clientX), { passive: true });
+  progress.addEventListener('touchmove', (e) => seekAt(e.touches[0].clientX), { passive: true });
+  progress.addEventListener('keydown', (e) => {
+    if (!player.loaded) return;
+    if (e.key === 'ArrowRight') player.audio.currentTime = Math.min(player.audio.duration, player.audio.currentTime + 5);
+    if (e.key === 'ArrowLeft') player.audio.currentTime = Math.max(0, player.audio.currentTime - 5);
+  });
+
+  // spacebar = play/pause (when not typing)
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'button' || tag === 'textarea') return;
+      e.preventDefault();
+      if (player.loaded) player.toggle();
+    }
+  });
+
+  /* ===================================================================
+     THEME
+     =================================================================== */
+  function setTheme(t) {
+    document.documentElement.dataset.theme = t;
+    $$('#set-theme button').forEach(b => b.classList.toggle('is-active', b.dataset.theme === t));
+    // Visualizer field stays dark in BOTH themes so neon keeps the same color.
+    viz.scene.fog.color = new THREE.Color(0x04060a);
+    viz.renderer.setClearColor(0x000000, 0);
+    // Reassert the current accent so particles never lose their color.
+    const hex = getComputedStyle(document.documentElement).getPropertyValue('--s').trim();
+    if (hex) viz.setColor(hex);
+  }
+  $('#theme-toggle').addEventListener('click', () => {
+    setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  });
+  $('#set-theme').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (b) setTheme(b.dataset.theme);
+  });
+
+  /* ===================================================================
+     SETTINGS DRAWER
+     =================================================================== */
+  const drawer = $('#settings-drawer'), scrim = $('#drawer-scrim');
+  function openDrawer() { drawer.classList.add('open'); scrim.hidden = false; drawer.setAttribute('aria-hidden', 'false'); }
+  function closeDrawer() { drawer.classList.remove('open'); scrim.hidden = true; drawer.setAttribute('aria-hidden', 'true'); }
+  $('#settings-toggle').addEventListener('click', openDrawer);
+  $('#drawer-close').addEventListener('click', closeDrawer);
+  scrim.addEventListener('click', closeDrawer);
+
+  $('#master-vol').addEventListener('input', (e) => {
+    engine.setMaster(e.target.value / 100); $('#master-val').textContent = e.target.value + '%';
+  });
+  $('#reverb-toggle').addEventListener('change', (e) => { engine.ensure(); engine.setReverb(e.target.checked); });
+  $('#quality-select').addEventListener('change', (e) => { viz.setQuality(e.target.value); toast('Qualidade: ' + e.target.options[e.target.selectedIndex].text); });
+  $('#density-range').addEventListener('input', (e) => { viz.setDensity(e.target.value / 100); $('#density-val').textContent = e.target.value + '%'; });
+  $('#smooth-range').addEventListener('input', (e) => {
+    const v = e.target.value / 100; engine.ensure(); engine.setSmoothing(v); $('#smooth-val').textContent = v.toFixed(2);
+  });
+  $('#autorotate-toggle').addEventListener('change', (e) => viz.setAutoRotate(e.target.checked));
+  $('#bloom-toggle').addEventListener('change', (e) => viz.setBloom(e.target.checked));
+
+  /* ===================================================================
+     STATUS PILL (live/idle)
+     =================================================================== */
+  let idleTimer = null;
+  function anyPianoSounding() {
+    const synth = engine.activeVoices ? engine.activeVoices.size : 0;
+    const sf = (soundfont && soundfont.activeNodes) ? soundfont.activeNodes.size : 0;
+    const held = piano ? piano.held.size : 0;
+    return synth + sf + held > 0;
+  }
+  function markLive() {
+    const p = $('#engine-status'); p.classList.add('live'); p.querySelector('.label').textContent = 'AUDIO LIVE';
+    clearTimeout(idleTimer);
+  }
+  function markIdleSoon() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (!player.isPlaying && !anyPianoSounding()) {
+        const p = $('#engine-status'); p.classList.remove('live'); p.querySelector('.label').textContent = 'AUDIO IDLE';
+      }
+    }, 1200);
+  }
+  setInterval(() => { if (!player.isPlaying && !anyPianoSounding()) markIdleSoon(); }, 2000);
+
+  /* ===================================================================
+     SHARED: drag & drop helper
+     =================================================================== */
+  function setupDrop(zone, input, handler) {
+    // NOTE: `zone` is a <label> wrapping the file <input>, so a mouse click on it
+    // already opens the file picker natively. We must NOT also call input.click()
+    // here or the picker would open twice. We only add keyboard activation
+    // (Enter/Space) for accessibility, which the label does not do on its own.
+    zone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
+    });
+    ['dragenter', 'dragover'].forEach(ev => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add('drag'); }));
+    ['dragleave', 'drop'].forEach(ev => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove('drag'); }));
+    zone.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) handler(f); });
+  }
+
+  // first user gesture starts the audio context and syncs initial volumes
+  function bootAudio() {
+    engine.ensure();
+    engine.setPianoVolume(($('#piano-vol').value || 75) / 100);
+    engine.setMaster(($('#master-vol').value || 90) / 100);
+    player.setVolume(($('#player-vol').value || 80) / 100);
+  }
+  ['click', 'keydown', 'touchstart'].forEach(ev =>
+    window.addEventListener(ev, bootAudio, { once: true }));
+
+  console.log('%cVirtual Piano Studio ready', 'color:#22e6ff;font-weight:bold');
+})();
+
+</script>
+</body>
+</html>
